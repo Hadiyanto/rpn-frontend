@@ -1,4 +1,4 @@
-import { fetchJson } from './fetchJson';
+import { apiFetch, fetchJson } from './fetchJson';
 import { API_URL } from './config';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -35,7 +35,7 @@ export async function subscribePush(): Promise<boolean> {
         });
 
         // Kirim subscription ke backend
-        await fetch(`${API_URL}/api/push/subscribe`, {
+        await apiFetch(`${API_URL}/api/push/subscribe`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(subscription.toJSON()),
@@ -57,7 +57,7 @@ export async function unsubscribePush(): Promise<void> {
         const subscription = await registration.pushManager.getSubscription();
         if (!subscription) return;
 
-        await fetch(`${API_URL}/api/push/unsubscribe`, {
+        await apiFetch(`${API_URL}/api/push/unsubscribe`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ endpoint: subscription.endpoint }),

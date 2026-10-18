@@ -1,6 +1,7 @@
 'use client';
 
-import { createClient } from '@/utils/supabase/client';
+import { fetchJson } from '@/utils/fetchJson';
+import { API_URL } from '@/utils/config';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { BRAND_NAME } from '@/utils/brand';
@@ -20,24 +21,25 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const router = useRouter();
-  const supabase = createClient();
 
   const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (error) {
-      alert(error.message);
-    } else {
+    setError('');
+    try {
+      await fetchJson(`${API_URL}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      router.replace('/orders'); // Redirect to orders after login
       router.refresh();
-      router.push('/orders'); // Redirect to orders after login
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login gagal');
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -96,6 +98,10 @@ export default function LoginPage() {
                 </div>
               </div>
             </div>
+
+            {error && (
+              <p role="alert" className="text-red-600 text-xs font-semibold text-center -mt-2">{error}</p>
+            )}
 
             <div className="pt-6">
               <button

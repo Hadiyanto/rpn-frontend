@@ -47,6 +47,7 @@ export interface Store {
     /** Latest pickup time ("HH:mm"). */
     last_pickup_time?: string | null;
     is_active: boolean;
+    is_open_for_orders?: boolean;
     bank_name: string | null;
     bank_account_number: string | null;
     bank_account_name: string | null;

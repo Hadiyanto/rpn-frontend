@@ -1,7 +1,8 @@
 'use client';
 
 import { useRouter, usePathname } from 'next/navigation';
-import { createClient } from '@/utils/supabase/client';
+import { apiFetch } from '@/utils/fetchJson';
+import { API_URL } from '@/utils/config';
 import { BRAND_NAME } from '@/utils/brand';
 import {
     LuX,
@@ -18,6 +19,7 @@ import {
     LuActivity,
     LuPackage,
     LuTruck,
+    LuKeyRound,
 } from 'react-icons/lu';
 
 interface SidebarProps {
@@ -44,7 +46,6 @@ const NAV_ITEMS = [
 export default function Sidebar({ open, onClose, allowedPages, userEmail, userRole }: SidebarProps) {
     const router = useRouter();
     const pathname = usePathname();
-    const supabase = createClient();
 
     const visibleItems = allowedPages
         ? NAV_ITEMS.filter(item => allowedPages.includes(item.key))
@@ -57,7 +58,7 @@ export default function Sidebar({ open, onClose, allowedPages, userEmail, userRo
 
     const handleLogout = async () => {
         onClose();
-        await supabase.auth.signOut();
+        await apiFetch(`${API_URL}/api/auth/logout`, { method: 'POST' }).catch(() => undefined);
         router.push('/');
     };
 
@@ -121,8 +122,18 @@ export default function Sidebar({ open, onClose, allowedPages, userEmail, userRo
                     })}
                 </nav>
 
-                {/* Logout */}
-                <div className="px-4 pb-10 border-t border-white/10 pt-4">
+                {/* Account: change password + logout */}
+                <div className="px-4 pb-10 border-t border-white/10 pt-4 space-y-1">
+                    <button
+                        onClick={() => handleNav('/account/password')}
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold text-left transition-all ${pathname === '/account/password'
+                            ? 'bg-brand-yellow text-primary'
+                            : 'text-white/70 hover:bg-white/10 hover:text-white'
+                            }`}
+                    >
+                        <LuKeyRound className="text-lg shrink-0" />
+                        Ganti Password
+                    </button>
                     <button
                         onClick={handleLogout}
                         className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold text-red-400 hover:bg-red-500/10 transition-all"

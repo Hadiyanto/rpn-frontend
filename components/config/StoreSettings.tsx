@@ -6,7 +6,13 @@ import type { Store } from '@/types/menu';
 import { fetchJson } from '@/utils/fetchJson';
 import { API_URL } from '@/utils/config';
 import { uploadImage } from '@/utils/upload';
+import { adminFetchJson } from '@/utils/adminFetch';
 import { Card, Field, SectionHeader, StickyActions, buttonPrimary, inputClass } from './ui';
+
+interface OpenOrder { id: number; customer_name: string; pickup_date: string; pickup_time?: string | null; status: string }
+const orderIds = (orders: OpenOrder[]) => orders.map(o => `#${o.id}`).join(', ');
+const orderLines = (orders: OpenOrder[]) =>
+    orders.map(o => `#${o.id} · ${o.customer_name} · ${o.pickup_date}${o.pickup_time ? ` ${o.pickup_time}` : ''} · ${o.status}`).join('\n');
 
 type Notify = (title: string, message: string, type: 'success' | 'error') => void;
 
@@ -35,6 +41,7 @@ export default function StoreSettings({ store, stores = [], onSaved, notify }: {
     const [form, setForm] = useState<Form>(toForm(store));
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const [changingOpenState, setChangingOpenState] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => { setForm(toForm(store)); }, [store]);
@@ -89,9 +96,77 @@ export default function StoreSettings({ store, stores = [], onSaved, notify }: {
         }
     };
 
+    const changeOpenState = async (open: boolean) => {
+        if (changingOpenState) return;
+        if (!confirm(open
+            ? `Buka kembali ${store.name} untuk menerima order baru?`
+            : `Tutup ${store.name} untuk order baru? Order PAID/CONFIRMED yang belum selesai akan memblokir penutupan; order UNPAID akan dibatalkan setelah Anda konfirmasi.`)) return;
+        setChangingOpenState(true);
+        try {
+            if (open) {
+                const response = await adminFetchJson(`${API_URL}/api/stores/${store.id}/reopen-orders`, { method: 'POST' });
+                const json = await response.json();
+                if (!response.ok) throw new Error(json?.message || 'Gagal membuka toko');
+                notify('✅ Tersimpan', `${store.name} kembali menerima order`, 'success');
+                onSaved();
+                return;
+            }
+
+            // The backend answers 409 STORE_HAS_UNPAID_ORDERS with the UNPAID orders it would cancel;
+            // after the admin agrees we send exactly those ids back (a new UNPAID order → asked again).
+            let cancelUnpaidIds: number[] | undefined;
+            for (let round = 0; round < 3; round++) {
+                const response = await adminFetchJson(`${API_URL}/api/stores/${store.id}/close-orders`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(cancelUnpaidIds ? { cancel_unpaid_ids: cancelUnpaidIds } : {}),
+                });
+                const json = await response.json();
+                if (response.ok) {
+                    const cancelled = (json.data?.cancelled ?? []) as OpenOrder[];
+                    const notCancelled = (json.data?.not_cancelled ?? []) as (OpenOrder & { reason: string })[];
+                    const details = [
+                        cancelled.length ? `Order ${orderIds(cancelled)} dibatalkan.` : '',
+                        notCancelled.length ? `Cek: ${notCancelled.map(o => `#${o.id} ${o.reason}`).join(', ')}.` : '',
+                    ].filter(Boolean).join(' ');
+                    notify(notCancelled.length ? '⚠️ Toko ditutup' : '✅ Tersimpan', `${store.name} ditutup untuk order baru.${details ? ` ${details}` : ''}`, notCancelled.length ? 'error' : 'success');
+                    onSaved();
+                    return;
+                }
+                if (json?.code === 'STORE_HAS_OPEN_ORDERS') {
+                    const blockers = (json.data?.blockers ?? []) as OpenOrder[];
+                    window.alert(`${json.message}\n\n${orderLines(blockers)}`);
+                    return;
+                }
+                if (json?.code === 'STORE_HAS_UNPAID_ORDERS') {
+                    const unpaid = (json.data?.unpaid ?? []) as OpenOrder[];
+                    if (!confirm(`${json.message}\n\n${orderLines(unpaid)}\n\nLanjut tutup toko?`)) return;
+                    cancelUnpaidIds = unpaid.map(o => o.id);
+                    continue;
+                }
+                throw new Error(json?.message || 'Gagal menutup toko');
+            }
+            throw new Error('Daftar order UNPAID terus berubah. Coba tutup toko lagi.');
+        } catch (e) {
+            notify('❌ Gagal', e instanceof Error ? e.message : 'Gagal mengubah status toko', 'error');
+        } finally {
+            setChangingOpenState(false);
+        }
+    };
+
     return (
         <div className="space-y-4">
             <SectionHeader title="Data store" description="Dipakai di halaman order, instruksi pembayaran, dan titik asal pengiriman." />
+            <Card className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <p className="text-sm font-extrabold text-primary">Penerimaan order</p>
+                    <p className="text-xs text-primary/60">Status: {store.is_open_for_orders === false ? 'Tutup' : 'Buka'} · Order PAID/CONFIRMED harus DONE atau CANCELLED dulu; order UNPAID dibatalkan saat toko ditutup (dengan konfirmasi).</p>
+                </div>
+                <button type="button" disabled={changingOpenState} onClick={() => changeOpenState(store.is_open_for_orders === false)}
+                    className={`${store.is_open_for_orders === false ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-red-600 hover:bg-red-700 text-white'} px-4 py-2 rounded-xl text-sm font-extrabold disabled:opacity-50`}>
+                    {changingOpenState ? 'Memproses…' : store.is_open_for_orders === false ? 'Buka toko kembali' : 'Tutup toko'}
+                </button>
+            </Card>
             <div className="grid gap-4 lg:grid-cols-2 items-start">
                 <Card className="space-y-4">
                     <h3 className="text-sm font-extrabold text-primary">Profil & lokasi</h3>

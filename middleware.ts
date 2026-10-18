@@ -1,54 +1,24 @@
-import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { SESSION_COOKIE, isPublicPath } from '@/utils/publicPaths'
 
-export async function middleware(request: NextRequest) {
-    let response = NextResponse.next({
-        request: {
-            headers: request.headers,
-        },
-    })
-
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return request.cookies.getAll()
-                },
-                setAll(cookiesToSet) {
-                    cookiesToSet.forEach(({ name, value, options }) => request.cookies.set(name, value))
-                    response = NextResponse.next({
-                        request,
-                    })
-                    cookiesToSet.forEach(({ name, value, options }) =>
-                        response.cookies.set(name, value, options)
-                    )
-                },
-            },
-        }
-    )
-
-    const { data: { user } } = await supabase.auth.getUser()
-
-    const { pathname } = request.nextUrl;
-    // Customer pages (storefront, order form, order status) + PWA assets are public; the rest is admin.
-    const isPublic = pathname === '/' || pathname === '/login' || pathname === '/pesan'
-        || pathname.startsWith('/status/') || pathname.startsWith('/bukti-transfer/')
-        || pathname === '/sw.js' || pathname.startsWith('/js/') || pathname.startsWith('/json/')
-        || /^\/(workbox|swe-worker)-/.test(pathname);
+// Only checks that a session cookie exists (no network call per request). The backend validates
+// it on every API call; a stale cookie gets a 401, apiFetch sends the user to /login and the
+// backend clears the cookie.
+export function middleware(request: NextRequest) {
+    const hasSession = Boolean(request.cookies.get(SESSION_COOKIE)?.value)
+    const { pathname } = request.nextUrl
 
     // Sudah login + akses halaman login → ke /orders
-    if (user && pathname === '/login') {
-        return NextResponse.redirect(new URL('/orders', request.url));
+    if (hasSession && pathname === '/login') {
+        return NextResponse.redirect(new URL('/orders', request.url))
     }
 
     // Belum login + akses route protected → ke /login
-    if (!user && !isPublic) {
-        return NextResponse.redirect(new URL('/login', request.url));
+    if (!hasSession && !isPublicPath(pathname)) {
+        return NextResponse.redirect(new URL('/login', request.url))
     }
 
-    return response
+    return NextResponse.next()
 }
 
 export const config = {

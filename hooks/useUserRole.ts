@@ -2,8 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/utils/supabase/client';
-import { fetchJson } from '@/utils/fetchJson';
+import { apiFetch } from '@/utils/fetchJson';
 import { API_URL } from '@/utils/config';
 
 interface UserRole {
@@ -30,23 +29,11 @@ export function useUserRole(requiredPage?: string) {
 
         const fetchRole = async () => {
             try {
-                const supabase = createClient();
-                const { data: { user } } = await supabase.auth.getUser();
-
-                if (!user) {
-                    if (!cancelled) setLoading(false);
-                    return;
-                }
-
-                const json = await fetchJson(`${API_URL}/api/user-role/${user.id}`);
+                // 401 (no/expired session) → apiFetch sends the user to /login.
+                const res = await apiFetch(`${API_URL}/api/auth/me`);
+                const json = await res.json().catch(() => null);
                 if (cancelled) return;
-
-                if (json.status === 'ok' && json.data) {
-                    setUserRole(json.data);
-                } else {
-                    // Fallback: use email from auth, default permissions
-                    setUserRole({ ...DEFAULT_ROLE, user_id: user.id, email: user.email ?? '' });
-                }
+                if (res.ok && json?.status === 'ok' && json.data) setUserRole(json.data);
             } catch {
                 // Keep defaults on error
             } finally {

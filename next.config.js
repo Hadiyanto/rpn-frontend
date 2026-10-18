@@ -6,7 +6,9 @@ const withPWA = require("@ducanh2912/next-pwa").default({
   reloadOnOnline: true,
   swcMinify: true,
   disable: process.env.NODE_ENV === "development",
-  customWorkerSrc: "sw-push.js",
+  // Directory with index.js (push + notificationclick handlers). The old value "sw-push.js" was not
+  // a directory, so next-pwa silently built no custom worker and pushes had no handler.
+  customWorkerSrc: "worker",
   workboxOptions: {
     disableDevLogs: true,
   },
@@ -18,7 +20,7 @@ const nextConfig = {
   async rewrites() {
     return [
       {
-        source: "/:file(sw\\.js|workbox-.*|swe-worker-.*)",
+        source: "/:file(sw\\.js|workbox-.*|swe-worker-.*|worker-.*)",
         destination: "/js/:file",
       },
     ];

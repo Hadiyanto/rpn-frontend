@@ -224,7 +224,7 @@ export default function OrderPage() {
                 setStores(json.data);
                 // /pesan?store=<id> (from the storefront): that store, straight to the menu.
                 const wanted = Number(new URLSearchParams(window.location.search).get('store'));
-                const store = wanted ? json.data.find((s: { id: number }) => s.id === wanted) : null;
+                const store = wanted ? json.data.find((s: { id: number; is_open_for_orders?: boolean }) => s.id === wanted && s.is_open_for_orders !== false) : null;
                 if (store) {
                     setSelectedStore(store);
                     setStep('menu');
@@ -671,14 +671,14 @@ export default function OrderPage() {
                             {stores.map((s) => {
                                 const isSelected = selectedStore?.id === s.id;
                                 return (
-                                    <button key={s.id} onClick={() => setSelectedStore(s)}
-                                        className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border-2 text-left transition-all ${isSelected ? 'border-primary bg-primary text-brand-yellow' : 'border-primary/10 bg-primary/5 text-primary hover:border-primary/30'}`}>
+                                    <button key={s.id} disabled={s.is_open_for_orders === false} onClick={() => setSelectedStore(s)}
+                                        className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border-2 text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed ${isSelected ? 'border-primary bg-primary text-brand-yellow' : 'border-primary/10 bg-primary/5 text-primary hover:border-primary/30'}`}>
                                         <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isSelected ? 'bg-brand-yellow/20' : 'bg-white/70'}`}>
                                             <LuStore className={`text-lg ${isSelected ? 'text-brand-yellow' : 'text-primary/60'}`} />
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <p className={`text-sm font-extrabold ${isSelected ? 'text-brand-yellow' : 'text-primary'}`}>{s.name}</p>
-                                            <p className={`text-xs font-medium line-clamp-2 ${isSelected ? 'text-brand-yellow/70' : 'text-primary/50'}`}>{s.address}</p>
+                                            <p className={`text-xs font-medium line-clamp-2 ${isSelected ? 'text-brand-yellow/70' : 'text-primary/50'}`}>{s.is_open_for_orders === false ? 'Toko tutup · belum menerima order' : s.address}</p>
                                         </div>
                                         {isSelected && <LuCheck className="text-brand-yellow shrink-0" />}
                                     </button>

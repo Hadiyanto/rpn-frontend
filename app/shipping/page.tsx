@@ -31,7 +31,8 @@ interface OrderResult {
     id: string;
     status: string;
     waybill_id?: string;
-    courier?: { tracking_id?: string; company: string; name: string };
+    courier?: { tracking_id?: string; company: string; name?: string; driver_name?: string; phone?: string; driver_phone?: string; driver_plate_number?: string; link?: string };
+    tracking_link?: string;
 }
 
 export default function ShippingPage() {
@@ -452,12 +453,15 @@ export default function ShippingPage() {
                         {orderResult.courier && (
                             <div className="bg-white rounded-2xl p-4 shadow-sm border border-primary/10 space-y-2">
                                 <p className="text-xs font-black uppercase text-primary/40">Kurir</p>
-                                <p className="font-bold text-primary">{orderResult.courier.company} · {orderResult.courier.name}</p>
+                                <p className="font-bold text-primary">{orderResult.courier.company}{orderResult.courier.driver_name || orderResult.courier.name ? ` · ${orderResult.courier.driver_name || orderResult.courier.name}` : ''}</p>
+                                {(orderResult.courier.driver_phone || orderResult.courier.phone) && <p className="text-xs text-primary/60">Telepon driver: {orderResult.courier.driver_phone || orderResult.courier.phone}</p>}
+                                {orderResult.courier.driver_plate_number && <p className="text-xs text-primary/60">Plat kendaraan: {orderResult.courier.driver_plate_number}</p>}
                                 {orderResult.courier.tracking_id && (
                                     <p className="text-xs text-primary/50">Tracking ID: <span className="font-bold">{orderResult.courier.tracking_id}</span></p>
                                 )}
                             </div>
                         )}
+                        {(orderResult.tracking_link || orderResult.courier?.link) && <a href={orderResult.tracking_link || orderResult.courier?.link} target="_blank" rel="noopener noreferrer" className="block rounded-xl bg-primary/5 px-4 py-3 text-center text-sm font-extrabold text-primary underline">Buka pelacakan langsung</a>}
 
                         {/* Tracking */}
                         <button onClick={trackOrder} disabled={tracking}
@@ -470,6 +474,8 @@ export default function ShippingPage() {
                             <div className="bg-white rounded-2xl p-4 shadow-sm border border-primary/10 space-y-2">
                                 <p className="text-xs font-black uppercase text-primary/40">Status</p>
                                 <p className="font-bold text-primary capitalize">{trackingData.status?.replace(/_/g, ' ')}</p>
+                                {trackingData.courier?.driver_name && <p className="text-xs">Driver: {trackingData.courier.driver_name}{trackingData.courier.driver_phone ? ` · ${trackingData.courier.driver_phone}` : ''}</p>}
+                                {(trackingData.courier?.link || trackingData.tracking_link) && <a href={trackingData.courier?.link || trackingData.tracking_link} target="_blank" rel="noopener noreferrer" className="text-xs font-bold underline">Buka pelacakan langsung</a>}
                                 {trackingData.courier?.tracking?.history?.length > 0 && (
                                     <div className="space-y-1 mt-2">
                                         {trackingData.courier.tracking.history.slice(0, 5).map((h: any, i: number) => (

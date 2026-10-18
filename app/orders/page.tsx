@@ -32,11 +32,13 @@ import FlavorPicker from '@/components/FlavorPicker';
 import { boxPrice, orderTotal, priceRangeLabel } from '@/utils/pricing';
 import { buildSelection, maxFlavorsFor, resolveVariantIds, selectedVariants } from '@/utils/flavors';
 import { subscribePush } from '@/utils/push';
+import { playAlert, primeAlertSound } from '@/utils/alertSound';
+import { adminFetchJson } from '@/utils/adminFetch';
 import Sidebar from '@/components/Sidebar';
 import PageHeader, { ChipRow, chipClass, headerIconButton } from '@/components/PageHeader';
 import StoreSwitcher from '@/components/StoreSwitcher';
 import { useUserRole } from '@/hooks/useUserRole';
-import { fetchJson } from '@/utils/fetchJson';
+import { apiFetch, fetchJson } from '@/utils/fetchJson';
 import { API_URL } from '@/utils/config';
 import { isPickupMinuteAllowed, pickupHourOptions, withPickupHour } from '@/utils/pickupHours';
 
@@ -58,7 +60,7 @@ interface Order {
     pickup_date: string;
     pickup_time: string;
     note: string | null;
-    status: 'UNPAID' | 'PAID' | 'CONFIRMED' | 'DONE';
+    status: 'UNPAID' | 'PAID' | 'CONFIRMED' | 'DONE' | 'CANCELLED';
     payment_method: 'TRANSFER' | 'QRIS' | 'CASH' | 'DOKU' | null;
     transfer_img_url: string | null;
     created_at: string;
@@ -74,6 +76,21 @@ interface Order {
     delivery_driver_note?: string | null;
     delivery_lat?: number | string | null;
     delivery_lng?: number | string | null;
+}
+
+interface DeliveryAttempt {
+    id: number;
+    attempt_no: number;
+    status: string;
+    biteship_order_id: string | null;
+    provider_status: string | null;
+    tracking_link: string | null;
+    waybill_id: string | null;
+    driver_name: string | null;
+    driver_phone: string | null;
+    driver_plate_number: string | null;
+    failure_message: string | null;
+    updated_at: string;
 }
 
 const DELIVERY_METHOD_LABELS: Record<string, string> = {
@@ -176,6 +193,8 @@ export default function OrdersPage() {
     const [stores, setStores] = useState<{ id: number; name: string; open_time?: string | null; last_pickup_time?: string | null }[]>([]);
     const [storeFilter, setStoreFilter] = useState<number | null>(null);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
+    const [deliveryAttempts, setDeliveryAttempts] = useState<DeliveryAttempt[]>([]);
+    const [deliveryBusyId, setDeliveryBusyId] = useState<number | null>(null);
     // DOKU_PAYMENT=true on the backend: DOKU (online checkout) takes QRIS's place as a payment method.
     const [dokuEnabled, setDokuEnabled] = useState(false);
     useEffect(() => {
@@ -184,6 +203,54 @@ export default function OrdersPage() {
             .catch(err => console.error('Gagal memuat konfigurasi pembayaran', err));
     }, []);
     const userRoleData = useUserRole('orders');
+    const canManageDelivery = userRoleData.role.toLowerCase() === 'admin' || userRoleData.allowedPages.includes('config');
+
+    const loadDeliveryAttempts = async (orderId: number, refresh = false) => {
+        setDeliveryBusyId(orderId);
+        try {
+            const response = await adminFetchJson(`${API_URL}/api/biteship/admin/orders/${orderId}/${refresh ? 'refresh' : 'deliveries'}`, refresh ? { method: 'POST' } : undefined);
+            const json = await response.json();
+            if (!response.ok) throw new Error(json.message || 'Gagal memuat status Biteship');
+            setDeliveryAttempts(json.data ?? []);
+        } catch (err) {
+            console.error('Gagal memuat percobaan Biteship', err);
+        } finally {
+            setDeliveryBusyId(null);
+        }
+    };
+
+    const retryDelivery = async (orderId: number, confirmUncertain = false) => {
+        const question = confirmUncertain
+            ? `Hasil booking sebelumnya belum pasti. Pastikan dulu tidak ada shipment aktif di dashboard Biteship. Jika sudah diperiksa, coba buat ulang untuk order #${orderId}?`
+            : `Buat atau coba ulang pengiriman Biteship untuk order #${orderId}?`;
+        if (!confirm(question)) return;
+        setDeliveryBusyId(orderId);
+        try {
+            const response = await adminFetchJson(`${API_URL}/api/biteship/admin/orders/${orderId}/retry`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ confirm_uncertain: confirmUncertain }),
+            });
+            const json = await response.json();
+            if (!response.ok) throw new Error(json.message || 'Gagal mencoba ulang pengiriman');
+            setDeliveryAttempts(json.deliveries ?? []);
+        } catch (err) {
+            alert(err instanceof Error ? err.message : 'Gagal mencoba ulang pengiriman');
+        } finally {
+            setDeliveryBusyId(null);
+        }
+    };
+
+    // Depends on "is the opened order a store delivery", not on the whole list: the 30 s order poll
+    // must not reset and reload the attempts every time.
+    const expandedIsStoreDelivery = orders.find(o => o.id === expandedId)?.delivery_method === 'store_delivery';
+    useEffect(() => {
+        setDeliveryAttempts([]); // don't show the previously opened order's attempts
+        if (!expandedId || !expandedIsStoreDelivery || !canManageDelivery) return;
+        void loadDeliveryAttempts(expandedId);
+        const timer = setInterval(() => { void loadDeliveryAttempts(expandedId); }, 30_000);
+        return () => clearInterval(timer);
+    }, [expandedId, expandedIsStoreDelivery, canManageDelivery]);
     const [seenOrderCount, setSeenOrderCount] = useState<number>(() => {
         if (typeof window === 'undefined') return 0;
         return Number(localStorage.getItem('rpn_seen_order_count') ?? 0);
@@ -252,7 +319,7 @@ export default function OrdersPage() {
         if (!waOrder) return;
         setSendingWa(true);
         try {
-            const res = await fetch(`${API_URL}/api/whatsapp/send`, {
+            const res = await apiFetch(`${API_URL}/api/whatsapp/send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -515,23 +582,8 @@ export default function OrdersPage() {
     // ── Polling & suara ────────────────────────────────────────────────
     const prevPaidCountRef = useRef<number | null>(null);
 
-    const playDing = () => {
-        try {
-            const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.type = 'sine';
-            // Ding: 880 Hz → 1320 Hz
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.1);
-            gain.gain.setValueAtTime(0.4, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-            osc.start(ctx.currentTime);
-            osc.stop(ctx.currentTime + 0.6);
-        } catch { /* audio blocked */ }
-    };
+    const knownOrderIdsRef = useRef<Set<number> | null>(null);
+    useEffect(() => { primeAlertSound(); }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -546,9 +598,15 @@ export default function OrdersPage() {
                     // Hitung PAID hari ini
                     const todayStr = getTodayStr();
                     const newPaidCount = data.filter(o => o.status === 'PAID' && o.pickup_date === todayStr).length;
-                    if (!isFirst && prevPaidCountRef.current !== null && newPaidCount > prevPaidCountRef.current) {
-                        playDing();
+                    // Loud alert: a new order (any date), else a new PAID order for today.
+                    const known = knownOrderIdsRef.current;
+                    const hasNewOrder = !isFirst && known !== null && data.some(o => !known.has(o.id));
+                    if (hasNewOrder) {
+                        playAlert('order');
+                    } else if (!isFirst && prevPaidCountRef.current !== null && newPaidCount > prevPaidCountRef.current) {
+                        playAlert('paid');
                     }
+                    knownOrderIdsRef.current = new Set(data.map(o => o.id));
                     prevPaidCountRef.current = newPaidCount;
 
                     setOrders(data);
@@ -556,6 +614,16 @@ export default function OrdersPage() {
                         const today = getTodayStr();
                         const dates = Array.from(new Set(data.map(o => o.pickup_date)));
                         if (dates.includes(today)) setActiveDate(today);
+                        // /orders?order=123 (from a push notification): open that order.
+                        const linked = Number(new URLSearchParams(window.location.search).get('order'));
+                        const target = linked ? data.find(o => o.id === linked) : undefined;
+                        if (target) {
+                            setActiveDate(target.pickup_date);
+                            setActiveTab('ALL');
+                            setStoreFilter(null);
+                            setExpandedId(target.id);
+                            setTimeout(() => document.getElementById(`order-${target.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+                        }
                     }
                 }
             } catch (err) {
@@ -731,6 +799,7 @@ export default function OrdersPage() {
                         return (
                             <div
                                 key={order.id}
+                                id={`order-${order.id}`}
                                 className="bg-white/70 backdrop-blur-sm rounded-3xl shadow-sm border border-primary/10 overflow-hidden"
                             >
                                 {/* Card Header */}
@@ -903,6 +972,32 @@ export default function OrdersPage() {
                                             <div className="flex justify-between text-xs">
                                                 <span className="text-primary/50">Pengiriman Biteship</span>
                                                 <span className="font-bold text-primary">{order.biteship_order_id}</span>
+                                            </div>
+                                        )}
+                                        {order.delivery_method === 'store_delivery' && canManageDelivery && (
+                                            <div className="space-y-2 rounded-xl border border-primary/10 bg-white p-3">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-xs font-extrabold text-primary">Status Biteship</span>
+                                                    <button type="button" disabled={deliveryBusyId === order.id} onClick={() => loadDeliveryAttempts(order.id, true)} className="text-[11px] font-bold underline disabled:opacity-50">
+                                                        {deliveryBusyId === order.id ? 'Memuat…' : 'Perbarui'}
+                                                    </button>
+                                                </div>
+                                                {deliveryAttempts.length === 0 ? <>
+                                                    <p className="text-xs text-primary/50">Belum ada percobaan pengiriman tersimpan.</p>
+                                                    {order.status === 'DONE' && <button type="button" disabled={deliveryBusyId === order.id} onClick={() => retryDelivery(order.id)} className="rounded-lg bg-primary px-3 py-1.5 font-extrabold text-white disabled:opacity-50">Buat pengiriman Biteship</button>}
+                                                </> : deliveryAttempts.map((attempt, attemptIndex) => (
+                                                    <div key={attempt.id} className="border-t border-primary/5 pt-2 text-xs space-y-1">
+                                                        <div className="flex justify-between gap-2"><b>Percobaan {attempt.attempt_no}</b><span className="font-bold">{attempt.provider_status || attempt.status}</span></div>
+                                                        {attempt.failure_message && <p className="text-red-600">Gagal: {attempt.failure_message}</p>}
+                                                        {attempt.driver_name && <p>Driver: <b>{attempt.driver_name}</b>{attempt.driver_phone ? ` · ${attempt.driver_phone}` : ''}</p>}
+                                                        {attempt.driver_plate_number && <p>Plat: {attempt.driver_plate_number}</p>}
+                                                        {attempt.waybill_id && <p>Resi: {attempt.waybill_id}</p>}
+                                                        {attempt.tracking_link && <a className="font-bold underline" href={attempt.tracking_link} target="_blank" rel="noopener noreferrer">Buka pelacakan</a>}
+                                                        <p className="text-primary/40">Diperbarui {new Date(attempt.updated_at).toLocaleString('id-ID')}</p>
+                                                        {attemptIndex === 0 && ['FAILED', 'CANCELLED'].includes(attempt.status) && <button type="button" disabled={deliveryBusyId === order.id} onClick={() => retryDelivery(order.id)} className="rounded-lg bg-amber-100 px-3 py-1 font-extrabold text-amber-800 disabled:opacity-50">Coba ulang pengiriman</button>}
+                                                        {attemptIndex === 0 && attempt.status === 'PENDING' && attempt.failure_message?.startsWith('HASIL BELUM PASTI:') && <button type="button" disabled={deliveryBusyId === order.id} onClick={() => retryDelivery(order.id, true)} className="rounded-lg bg-amber-100 px-3 py-1 font-extrabold text-amber-800 disabled:opacity-50">Konfirmasi & coba ulang</button>}
+                                                    </div>
+                                                ))}
                                             </div>
                                         )}
                                         <div className="flex justify-between items-center text-xs">
