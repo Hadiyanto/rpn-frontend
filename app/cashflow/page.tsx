@@ -16,6 +16,7 @@ import {
     LuPackage,
     LuReceipt,
     LuCalendar,
+    LuTrash2,
 } from 'react-icons/lu';
 import Sidebar from '@/components/Sidebar';
 import { useUserRole } from '@/hooks/useUserRole';
@@ -130,6 +131,17 @@ export default function CashflowPage() {
             .catch(console.error);
     }, []);
 
+    /** Removes a wrongly entered expense (salary rows are managed on the salary page). */
+    const deleteExpense = async (expense: Pengeluaran) => {
+        if (!confirm(`Hapus pengeluaran "${expense.name}" (${formatRupiah(Number(expense.price))})?`)) return;
+        try {
+            await fetchJson(`${API_URL}/api/pengeluaran/${expense.id}`, { method: 'DELETE' });
+            setExpenses(prev => prev.filter(e => e.id !== expense.id));
+        } catch (err) {
+            alert(err instanceof Error ? err.message : 'Gagal menghapus pengeluaran');
+        }
+    };
+
     const submitExpense = async () => {
         if (!expForm.name.trim()) { alert('Nama pengeluaran wajib diisi'); return; }
         if (!expForm.price || Number(expForm.price) <= 0) { alert('Harga harus > 0'); return; }
@@ -155,8 +167,9 @@ export default function CashflowPage() {
             } else {
                 alert(json.message || 'Gagal submit pengeluaran');
             }
-        } catch {
-            alert('Gagal submit pengeluaran');
+        } catch (err) {
+            // fetchJson throws with the backend's message (validation, …) — show it.
+            alert(err instanceof Error ? err.message : 'Gagal submit pengeluaran');
         } finally {
             setSubmitting(false);
         }
@@ -416,6 +429,12 @@ export default function CashflowPage() {
                                         <p className={`text-sm font-black shrink-0 ${item.type === 'income' ? 'text-emerald-600' : 'text-red-500'}`}>
                                             {item.type === 'income' ? '+' : '−'}{formatRupiah(item.amount)}
                                         </p>
+                                        {item.type === 'expense' && !item.expense.daily_salary_id && (
+                                            <button type="button" onClick={() => deleteExpense(item.expense)} aria-label={`Hapus ${item.expense.name}`}
+                                                className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-primary/30 hover:text-red-500 hover:bg-red-50">
+                                                <LuTrash2 className="text-sm" />
+                                            </button>
+                                        )}
                                     </div>
                                 ))}
 

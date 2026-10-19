@@ -230,7 +230,7 @@ export default function SalaryPage() {
                             {previewing ? 'Menghitung Detail...' : 'Hitung & Lihat Detail'}
                         </button>
                         <p className="text-[10px] text-center font-bold text-primary/40 leading-tight">
-                            Gaji dihitung dari box terjual (PAID/DONE, Box Kecil = ½) di store yang dicentang pada hari tersebut, dengan rumus gaji store ini, lalu otomatis dicatat di Pengeluaran store ini. Generate ulang memperbarui catatan yang sama.
+                            Gaji dihitung dari box terjual (PAID/CONFIRMED/DONE, Box Kecil = ½) di store yang dicentang pada hari tersebut, dengan rumus gaji store ini, lalu otomatis dicatat di Pengeluaran store ini. Generate ulang memperbarui catatan yang sama.
                         </p>
                     </div>
                 </div>

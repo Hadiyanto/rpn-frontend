@@ -22,6 +22,18 @@ export const pickupHourOptions = (slots: { time_str: string; is_active: boolean 
     return Array.from({ length: Math.max(lastHour - open + 1, 0) }, (_, i) => String(open + i).padStart(2, '0'));
 };
 
+/** Today's date (YYYY-MM-DD) and the current time (HH:mm) on the store's clock (WIB), whatever the device's timezone. */
+export const nowWIB = (now: Date = new Date()) => ({
+    date: now.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }),
+    time: now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+});
+
+/** False for a pickup moment that has already gone by today (WIB); the server refuses those too. */
+export const isPickupTimeAhead = (date: string, hhmm: string, now: Date = new Date()) => {
+    const current = nowWIB(now);
+    return date !== current.date || hhmm >= current.time;
+};
+
 /** False for minutes past the store's last pickup time (e.g. 17:05 when the last pickup is 17:00). */
 export const isPickupMinuteAllowed = (hh: string, mm: string, store: StoreHours) => `${hh}:${mm}` <= lastPickupOf(store);
 

@@ -26,7 +26,7 @@ import {
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { printOrder } from '@/utils/printer';
-import type { BoxType } from '@/types/menu';
+import type { BoxType, Menu, Variant } from '@/types/menu';
 import { BOX_TYPES, boxLabelID } from '@/utils/box';
 import FlavorPicker from '@/components/FlavorPicker';
 import { boxPrice, orderTotal, priceRangeLabel } from '@/utils/pricing';
@@ -76,6 +76,8 @@ interface Order {
     delivery_driver_note?: string | null;
     delivery_lat?: number | string | null;
     delivery_lng?: number | string | null;
+    /** Set when DOKU reported a successful payment (also when the order was not moved to PAID). */
+    doku_paid_at?: string | null;
 }
 
 interface DeliveryAttempt {
@@ -203,7 +205,8 @@ export default function OrdersPage() {
             .catch(err => console.error('Gagal memuat konfigurasi pembayaran', err));
     }, []);
     const userRoleData = useUserRole('orders');
-    const canManageDelivery = userRoleData.role.toLowerCase() === 'admin' || userRoleData.allowedPages.includes('config');
+    // Anyone on this page handles deliveries (the API checks the same "orders" access).
+    const canManageDelivery = userRoleData.allowedPages.includes('orders');
 
     const loadDeliveryAttempts = async (orderId: number, refresh = false) => {
         setDeliveryBusyId(orderId);
@@ -343,10 +346,10 @@ export default function OrdersPage() {
     };
 
     // Dynamic Options Data
-    const [menus, setMenus] = useState<any[]>([]);
-    const [variants, setVariants] = useState<any[]>([]);
-    const [quotas, setQuotas] = useState<any[]>([]);
-    const [availableHours, setAvailableHours] = useState<any[]>([]);
+    const [menus, setMenus] = useState<Menu[]>([]);
+    const [variants, setVariants] = useState<Variant[]>([]);
+    const [quotas, setQuotas] = useState<{ date: string; remaining_qty: number }[]>([]);
+    const [availableHours, setAvailableHours] = useState<{ time_str: string; is_active: boolean; remaining_qty: number }[]>([]);
 
     useEffect(() => {
         let cancelled = false;
@@ -376,6 +379,19 @@ export default function OrdersPage() {
         const q = quotas.find(q => q.date === dateString);
         return q ? q.remaining_qty > 0 : false;
     };
+
+    // The list (polled every 30 s) holds the last 60 days and everything ahead, not every order ever
+    // (review 2026-10-19, I1). Sales/analytics/finance still load the full history.
+    function ordersUrl() {
+        const from = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+        return `${API_URL}/api/orders?from=${from}`;
+    }
+
+    // "HH:mm" or nothing: an unfinished pick (":" / "10:") means no time, not an invalid one.
+    function completePickupTime(time: string) {
+        const t = time.trim();
+        return /^\d{2}:\d{2}$/.test(t) ? t : null;
+    }
 
     function normalizeVariant(name: string) {
         if (!name) return name;
@@ -521,7 +537,7 @@ export default function OrdersPage() {
                         customer_name: form.customer_name.trim(),
                         customer_phone: form.customer_phone.trim(),
                         pickup_date: form.pickup_date,
-                        pickup_time: form.pickup_time.trim() || null,
+                        pickup_time: completePickupTime(form.pickup_time),
                         note: form.note.trim() || null,
                         payment_method: form.payment_method || null,
                         pesanan: form.pesanan
@@ -531,7 +547,7 @@ export default function OrdersPage() {
                 });
                 if (json.status === 'ok') {
                     // Refresh orders
-                    const json2 = await fetchJson(`${API_URL}/api/orders`);
+                    const json2 = await fetchJson(ordersUrl());
                     if (json2.status === 'ok') setOrders(json2.data);
                     setShowSheet(false);
                     setEditingOrder(null);
@@ -548,7 +564,7 @@ export default function OrdersPage() {
                         customer_name: form.customer_name.trim(),
                         customer_phone: form.customer_phone.trim(),
                         pickup_date: form.pickup_date,
-                        pickup_time: form.pickup_time.trim() || null,
+                        pickup_time: completePickupTime(form.pickup_time),
                         note: form.note.trim() || null,
                         payment_method: form.payment_method || null,
                         store_id: form.store_id,
@@ -562,7 +578,7 @@ export default function OrdersPage() {
                         alert(`Link pembayaran DOKU (juga dikirim ke WhatsApp customer):\n${json.data.payment_url}`);
                     }
                     // Refresh orders
-                    const json2 = await fetchJson(`${API_URL}/api/orders`);
+                    const json2 = await fetchJson(ordersUrl());
                     if (json2.status === 'ok') setOrders(json2.data);
                     setShowSheet(false);
                     resetForm();
@@ -590,7 +606,7 @@ export default function OrdersPage() {
 
         const fetchOrders = async (isFirst = false) => {
             try {
-                const json = await fetchJson(`${API_URL}/api/orders`);
+                const json = await fetchJson(ordersUrl());
                 if (cancelled) return;
                 if (json.status === 'ok') {
                     const data = json.data as Order[];
@@ -824,6 +840,12 @@ export default function OrdersPage() {
                                                     {formatPickupDate(order.pickup_date)}
                                                     {order.pickup_time && ` · ${order.pickup_time}`}
                                                 </p>
+                                                {/* Paid on DOKU, but the order was cancelled (or not marked paid): needs a refund or reopening. */}
+                                                {order.payment_method === 'DOKU' && order.doku_paid_at && (order.status === 'CANCELLED' || order.status === 'UNPAID') && (
+                                                    <p className="mt-1 inline-block rounded-lg bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">
+                                                        Dibayar via DOKU · {order.status === 'CANCELLED' ? 'perlu refund / aktifkan ulang' : 'cek nominal pembayaran'}
+                                                    </p>
+                                                )}
                                             </div>
                                         </div>
                                         <div className="flex flex-col items-end gap-1.5">
@@ -1474,8 +1496,6 @@ export default function OrdersPage() {
                         </div>
                     </div>
                 )}
-
-                {/* <BottomNav /> */}
             </div>
 
             {/* Image Preview Modal */}

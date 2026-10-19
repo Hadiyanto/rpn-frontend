@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
     LuPlus,
@@ -36,7 +36,7 @@ import FlavorGallery, { type PickOption } from '@/components/FlavorGallery';
 import { boxPrice, flavorPrice, itemSubtotal, orderTotal, priceRangeLabel } from '@/utils/pricing';
 import { buildSelection, maxFlavorsFor, resolveVariantIds, selectedVariants } from '@/utils/flavors';
 import { normalizeVariant, toTitleCase } from '@/utils/format';
-import { isPickupMinuteAllowed, pickupHourOptions, withPickupHour } from '@/utils/pickupHours';
+import { isPickupMinuteAllowed, isPickupTimeAhead, pickupHourOptions, withPickupHour } from '@/utils/pickupHours';
 
 // Delivery map, client-side only: Google Maps when NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is set, else Leaflet/OSM.
 const LeafletMap = dynamic(() => import('@/components/LeafletMap'), { ssr: false });
@@ -376,14 +376,16 @@ export default function OrderPage() {
         resetDeliveryQuote();
     };
 
-    // Changed items (back to the menu) change the fees — the courier must be checked again.
+    // Changed items (back to the menu) change the fees, and the WhatsApp number decides whether Paxel is
+    // offered (PAXEL_WHITELIST) — either way the courier must be checked again.
     const itemsKey = JSON.stringify(orderItemsPayload());
+    const phoneKey = form.customer_phone.replace(/\D/g, '');
     useEffect(() => {
         setLocationConfirmed(false);
         setCourierOptions(null);
         setCourierError('');
         setSelectedCourier(null);
-    }, [itemsKey]);
+    }, [itemsKey, phoneKey]);
 
     /** "Konfirmasi alamat & titik lokasi": only then ask Biteship for the courier fees. */
     const confirmLocation = async () => {
@@ -452,6 +454,8 @@ export default function OrderPage() {
     const getIsHourAvailable = (hStr: string) => {
         if (!form.pickup_date || !selectedStore) return false;
         if (hStr < (selectedStore.open_time ?? '00:00')) return false;
+        // The whole hour has already gone by today.
+        if (!isPickupTimeAhead(form.pickup_date, `${hStr.slice(0, 2)}:59`)) return false;
         if (!hasHourlySlots) return true;
         const slot = availableHours.find(h => h.time_str === hStr && h.is_active);
         if (!slot) return false;
@@ -486,6 +490,13 @@ export default function OrderPage() {
         goToStep('info');
     };
 
+    // One Idempotency-Key per order being placed: a resend after a dropped connection gets the order that
+    // was already created instead of a second one. A new key once an order went through.
+    const orderKey = useRef<string | null>(null);
+    const newOrderKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+
     const submitOrder = async () => {
         setErrorMessage('');
         if (!selectedStore) return fail('Store belum dipilih');
@@ -513,11 +524,13 @@ export default function OrderPage() {
                 delivery_courier_type: deliveryMethod === 'store_delivery' ? selectedCourier?.courier_type : null,
             };
 
+            orderKey.current ??= newOrderKey();
             const json = await fetchJson(`${API_URL}/api/order`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'Idempotency-Key': orderKey.current },
                 body: JSON.stringify(payload),
             });
+            if (json.status === 'ok') orderKey.current = null;
             if (json.status === 'ok' && json.data.payment_url) {
                 // DOKU checkout: the customer pays there and comes back to /bukti-transfer/<token>.
                 window.location.href = json.data.payment_url;
@@ -808,7 +821,7 @@ export default function OrderPage() {
                                                             <div className="flex items-start justify-between gap-3">
                                                                 <div className="min-w-0">
                                                                     <p className="text-sm font-extrabold">{o.courier_name} · {o.service_name}</p>
-                                                                    <p className={`text-xs font-medium ${isSelected ? 'text-brand-yellow/70' : 'text-primary/50'}`}>Estimasi {o.duration ?? '-'}</p>
+                                                                    <p className={`text-xs font-medium ${isSelected ? 'text-brand-yellow/70' : 'text-primary/50'}`}>Estimasi {o.duration ?? '-'}{o.courier_company === 'paxel' ? ' · same day, bukan instan' : ''}</p>
                                                                 </div>
                                                                 <div className="flex items-center gap-2 shrink-0">
                                                                     <p className="text-sm font-black">{rp(o.price)}</p>
@@ -879,7 +892,7 @@ export default function OrderPage() {
                                                             const isSelected = form.pickup_time.split(':')[1] === m;
                                                             const hDisplay = form.pickup_time.split(':')[0];
                                                             // Pick an hour first.
-                                                            const isAvail = !!hDisplay && isPickupMinuteAllowed(hDisplay, m, selectedStore);
+                                                            const isAvail = !!hDisplay && isPickupMinuteAllowed(hDisplay, m, selectedStore) && isPickupTimeAhead(form.pickup_date, `${hDisplay}:${m}`);
                                                             return (
                                                                 <button key={m} type="button" disabled={!isAvail} onClick={() => { setForm(f => ({ ...f, pickup_time: `${hDisplay}:${m}` })); }}
                                                                     className={`w-full py-2.5 rounded-xl text-sm font-bold transition-all ${!isAvail ? 'opacity-30 cursor-not-allowed' : isSelected ? 'bg-primary text-brand-yellow' : 'text-primary/70 hover:bg-primary/5'}`}>
