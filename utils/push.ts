@@ -53,8 +53,9 @@ export async function unsubscribePush(): Promise<void> {
     if (!('serviceWorker' in navigator)) return;
 
     try {
-        const registration = await navigator.serviceWorker.ready;
-        const subscription = await registration.pushManager.getSubscription();
+        // Not serviceWorker.ready: that never resolves without a service worker (e.g. local development).
+        const registration = await navigator.serviceWorker.getRegistration();
+        const subscription = await registration?.pushManager?.getSubscription();
         if (!subscription) return;
 
         await apiFetch(`${API_URL}/api/push/unsubscribe`, {

@@ -2,6 +2,7 @@
 
 import { useRouter, usePathname } from 'next/navigation';
 import { apiFetch } from '@/utils/fetchJson';
+import { unsubscribePush } from '@/utils/push';
 import { API_URL } from '@/utils/config';
 import { BRAND_NAME } from '@/utils/brand';
 import {
@@ -58,6 +59,9 @@ export default function Sidebar({ open, onClose, allowedPages, userEmail, userRo
 
     const handleLogout = async () => {
         onClose();
+        // While the session still works: this device must stop getting order notifications (customer
+        // names) after logout. Never hold up the logout itself for it.
+        await Promise.race([unsubscribePush(), new Promise(resolve => setTimeout(resolve, 3000))]);
         await apiFetch(`${API_URL}/api/auth/logout`, { method: 'POST' }).catch(() => undefined);
         router.push('/');
     };
