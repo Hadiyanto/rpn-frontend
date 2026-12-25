@@ -111,6 +111,8 @@ function StepHeader({ title, onBack }: { title: string; onBack?: () => void }) {
 
 export default function OrderPage() {
     const [submitting, setSubmitting] = useState(false);
+    // The order is placed and the browser is loading the next page (DOKU can take a while).
+    const [leaving, setLeaving] = useState(false);
     const [submittedOrder, setSubmittedOrder] = useState<any>(null);
     // DOKU_PAYMENT=true on the backend: "Bayar Online" (DOKU checkout page) replaces QRIS.
     const [dokuEnabled, setDokuEnabled] = useState(false);
@@ -482,8 +484,27 @@ export default function OrderPage() {
     };
 
     // One Idempotency-Key per order being placed: a resend after a dropped connection gets the order that
-    // was already created instead of a second one. A new key once an order went through.
+    // was already created instead of a second one. The key also stays after an order went through: this form
+    // is still on screen while the next page loads, or again after the back button. resetForm drops it.
     const orderKey = useRef<string | null>(null);
+
+    const leaveTo = (url: string) => {
+        setLeaving(true);
+        window.location.href = url;
+    };
+
+    // Still here (page load stopped or stuck, or back from the next page): the button works again. Pressing
+    // it returns the same order, see orderKey.
+    useEffect(() => {
+        if (!leaving) return;
+        const stay = () => setLeaving(false);
+        const timer = setTimeout(stay, 15_000);
+        window.addEventListener('pageshow', stay);
+        return () => {
+            clearTimeout(timer);
+            window.removeEventListener('pageshow', stay);
+        };
+    }, [leaving]);
 
     const submitOrder = async () => {
         setErrorMessage('');
@@ -518,16 +539,15 @@ export default function OrderPage() {
                 headers: { 'Content-Type': 'application/json', 'Idempotency-Key': orderKey.current },
                 body: JSON.stringify(payload),
             });
-            if (json.status === 'ok') orderKey.current = null;
             if (json.status === 'ok' && json.data.payment_url) {
                 // DOKU checkout: the customer pays there and comes back to /bukti-transfer/<token>.
-                window.location.href = json.data.payment_url;
+                leaveTo(json.data.payment_url);
                 return;
             }
             if (json.status === 'ok') {
                 // Payment instructions (transfer account, QRIS, cash) live on the status page.
                 if (json.data.public_token) {
-                    window.location.href = `/status/${json.data.public_token}`;
+                    leaveTo(`/status/${json.data.public_token}`);
                     return;
                 }
                 setSubmittedOrder(json.data);
@@ -536,10 +556,10 @@ export default function OrderPage() {
             }
         } catch (err) {
             if (err instanceof ApiError && err.code === 'ORDER_KEY_REUSED') {
-                // An earlier try did go through (its answer got lost) and the form was changed since.
+                // An earlier try did go through and the form was changed since.
                 const existing = err.body?.public_token;
                 if (typeof existing === 'string' && window.confirm(`Pesanan Anda sebelumnya sudah tersimpan (Order #${err.body?.order_id}).\n\nOK: lihat pesanan itu.\nBatal: tetap di sini, lalu tekan Pesan lagi untuk membuat pesanan BARU.`)) {
-                    window.location.href = `/status/${existing}`;
+                    leaveTo(`/status/${existing}`);
                     return;
                 }
                 orderKey.current = null;
@@ -551,6 +571,7 @@ export default function OrderPage() {
     };
 
     const resetForm = () => {
+        orderKey.current = null;
         setSubmittedOrder(null);
         setStep(selectedStore ? 'menu' : 'store');
         setForm({ customer_name: '', customer_phone: '', pickup_date: '', pickup_time: ':', note: '', payment_method: '', pesanan: [emptyItem()] });
@@ -1175,8 +1196,8 @@ export default function OrderPage() {
                         </button>
                     )}
                     {step === 'payment' && (
-                        <button onClick={submitOrder} disabled={submitting} className="w-full h-13 bg-primary text-brand-yellow font-extrabold text-[15px] rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.98] transition-all disabled:opacity-50 py-3.5">
-                            {submitting ? 'Memproses...' : form.payment_method === 'DOKU' ? 'Buat Pesanan & Bayar' : 'Buat Pesanan'}
+                        <button onClick={submitOrder} disabled={submitting || leaving} className="w-full h-13 bg-primary text-brand-yellow font-extrabold text-[15px] rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.98] transition-all disabled:opacity-50 py-3.5">
+                            {leaving ? 'Pesanan tersimpan, membuka halaman berikutnya...' : submitting ? 'Memproses...' : form.payment_method === 'DOKU' ? 'Buat Pesanan & Bayar' : 'Buat Pesanan'}
                         </button>
                     )}
                 </div>

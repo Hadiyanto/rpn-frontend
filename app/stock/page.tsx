@@ -57,6 +57,9 @@ export default function StockPage() {
     // item's history on the server, so later balances and order costs follow.
     const [movementDate, setMovementDate] = useState('');
 
+    // A save is running: its button stays off, a double click would book the movement twice.
+    const [saving, setSaving] = useState(false);
+
     const { toast, showToast, hideToast } = useToast();
 
     const fetchStocks = async (storeId: number | null = activeStoreId) => {
@@ -173,6 +176,7 @@ export default function StockPage() {
             showToast('⚠️ Peringatan', `Isi juga jumlah (${newItemUnit}) yang didapat dari harga tersebut.`, 'error');
             return;
         }
+        setSaving(true);
         try {
             const json = editingStockId
                 ? await fetchJson(`${API_URL}/api/stocks/${editingStockId}`, {
@@ -204,12 +208,15 @@ export default function StockPage() {
             }
         } catch (e) {
             showToast('❌ Gagal', e instanceof Error ? e.message : 'Gagal menyimpan bahan', 'error');
+        } finally {
+            setSaving(false);
         }
     };
 
     const handleDeleteStock = async () => {
         if (!editingStockId) return;
         if (!confirm(`Hapus bahan "${newItemName}" beserta riwayat stoknya?`)) return;
+        setSaving(true);
         try {
             await fetchJson(`${API_URL}/api/stocks/${editingStockId}`, { method: 'DELETE' });
             showToast('✅ Berhasil', 'Bahan dihapus', 'success');
@@ -217,6 +224,8 @@ export default function StockPage() {
             fetchStocks();
         } catch (e) {
             showToast('❌ Gagal', e instanceof Error ? e.message : 'Gagal menghapus bahan', 'error');
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -251,6 +260,7 @@ export default function StockPage() {
     };
 
     const executeAdjustment = async (stock_id: number, qty_change: number, type: string, n: string, is_target: boolean = false, total_price: number | null = null) => {
+        setSaving(true);
         try {
             const json = await fetchJson(`${API_URL}/api/stocks/adjust`, {
                 method: 'POST',
@@ -278,6 +288,8 @@ export default function StockPage() {
         } catch (e) {
             console.error(e);
             showToast('❌ Error', e instanceof Error ? e.message : 'Terjadi kesalahan sistem', 'error');
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -459,14 +471,16 @@ export default function StockPage() {
                         <p className="text-[10px] font-bold text-primary/50">Hanya bahan bersatuan <b>gram</b> yang bisa dipakai di resep (auto-potong stok & HPP).</p>
                         <button
                             onClick={handleCreateStock}
-                            className="w-full h-11 bg-primary text-brand-yellow font-bold text-sm rounded-xl hover:opacity-90"
+                            disabled={saving}
+                            className="w-full h-11 bg-primary text-brand-yellow font-bold text-sm rounded-xl hover:opacity-90 disabled:opacity-50"
                         >
-                            Simpan
+                            {saving ? 'Menyimpan…' : 'Simpan'}
                         </button>
                         {editingStockId && (
                             <button
                                 onClick={handleDeleteStock}
-                                className="w-full h-10 flex items-center justify-center gap-1.5 text-red-600 font-bold text-xs rounded-xl hover:bg-red-50"
+                                disabled={saving}
+                                className="w-full h-10 flex items-center justify-center gap-1.5 text-red-600 font-bold text-xs rounded-xl hover:bg-red-50 disabled:opacity-50"
                             >
                                 <LuTrash2 /> Hapus Bahan
                             </button>
@@ -678,9 +692,10 @@ export default function StockPage() {
 
                             <button
                                 onClick={handleAdjustStock}
-                                className="w-full h-12 mt-2 bg-primary text-brand-yellow font-extrabold text-sm rounded-xl shadow-lg shadow-primary/20 active:scale-[0.98] transition-all"
+                                disabled={saving}
+                                className="w-full h-12 mt-2 bg-primary text-brand-yellow font-extrabold text-sm rounded-xl shadow-lg shadow-primary/20 active:scale-[0.98] transition-all disabled:opacity-50"
                             >
-                                Simpan Perubahan
+                                {saving ? 'Menyimpan…' : 'Simpan Perubahan'}
                             </button>
                         </div>
                     </div>

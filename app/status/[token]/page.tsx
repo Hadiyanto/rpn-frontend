@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { LuUpload, LuCheck, LuPackage, LuCreditCard, LuMapPin, LuClock } from 'react-icons/lu';
 import { itemSubtotal, orderTotal } from '@/utils/pricing';
 import { boxLabelID } from '@/utils/box';
-import { fetchJson } from '@/utils/fetchJson';
+import { ApiError, fetchJson } from '@/utils/fetchJson';
 import { API_URL } from '@/utils/config';
 import { BRAND_NAME } from '@/utils/brand';
 
@@ -72,6 +72,9 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
     const [store, setStore] = useState<Store | null>(null);
     const [loading, setLoading] = useState(true);
     const [notFound, setNotFound] = useState(false);
+    // The order could not be loaded (server or connection trouble). Says nothing about the order itself.
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     const [uploading, setUploading] = useState(false);
     const [uploaded, setUploaded] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
@@ -94,14 +97,22 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
                     const storeRes = await fetchJson(`${API_URL}/api/stores/${res.data.store_id}`).catch(() => null);
                     if (!cancelled && storeRes?.status === 'ok') setStore(storeRes.data);
                 }
-            } catch {
-                if (!cancelled) setNotFound(true);
+            } catch (err) {
+                if (cancelled) return;
+                if (err instanceof ApiError && err.status === 404) setNotFound(true);
+                else setLoadFailed(true);
             } finally {
                 if (!cancelled) setLoading(false);
             }
         })();
         return () => { cancelled = true; };
-    }, [token]);
+    }, [token, attempt]);
+
+    const retry = () => {
+        setLoadFailed(false);
+        setLoading(true);
+        setAttempt(a => a + 1);
+    };
 
     // Payment is being verified: wait for the callback, up to 10 minutes.
     const processing = order?.status === 'UNPAID' && !!order.payment_processing;
@@ -151,6 +162,18 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
                     <div className="h-8 bg-white/70 rounded-xl w-2/3" />
                     <div className="h-40 bg-white/70 rounded-3xl" />
                     <div className="h-28 bg-white/70 rounded-3xl" />
+                </div>
+            </div>
+        );
+    }
+
+    if (loadFailed) {
+        return (
+            <div className="bg-brand-white font-display min-h-screen flex items-center justify-center p-4 text-primary">
+                <div className="bg-white rounded-3xl p-8 max-w-sm w-full shadow-xl text-center space-y-4">
+                    <h1 className="text-xl font-extrabold">Status pesanan belum bisa dimuat</h1>
+                    <p className="text-sm text-primary/60">Sedang ada gangguan koneksi. Jangan memesan atau membayar ulang. Coba lagi sebentar lagi.</p>
+                    <button type="button" onClick={retry} className="block w-full h-12 bg-primary text-brand-yellow font-bold rounded-xl">Coba Lagi</button>
                 </div>
             </div>
         );
