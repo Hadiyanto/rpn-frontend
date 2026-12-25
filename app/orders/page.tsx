@@ -32,13 +32,14 @@ import FlavorPicker from '@/components/FlavorPicker';
 import { boxPrice, orderTotal, priceRangeLabel } from '@/utils/pricing';
 import { buildSelection, maxFlavorsFor, resolveVariantIds, selectedVariants } from '@/utils/flavors';
 import { subscribePush } from '@/utils/push';
+import { newOrderKey } from '@/utils/orderKey';
 import { playAlert, primeAlertSound } from '@/utils/alertSound';
 import { adminFetchJson } from '@/utils/adminFetch';
 import Sidebar from '@/components/Sidebar';
 import PageHeader, { ChipRow, chipClass, headerIconButton } from '@/components/PageHeader';
 import StoreSwitcher from '@/components/StoreSwitcher';
 import { useUserRole } from '@/hooks/useUserRole';
-import { apiFetch, fetchJson } from '@/utils/fetchJson';
+import { ApiError, apiFetch, fetchJson } from '@/utils/fetchJson';
 import { API_URL } from '@/utils/config';
 import { isPickupMinuteAllowed, pickupHourOptions, withPickupHour } from '@/utils/pickupHours';
 
@@ -254,28 +255,39 @@ export default function OrdersPage() {
         const timer = setInterval(() => { void loadDeliveryAttempts(expandedId); }, 30_000);
         return () => clearInterval(timer);
     }, [expandedId, expandedIsStoreDelivery, canManageDelivery]);
-    const [seenOrderCount, setSeenOrderCount] = useState<number>(() => {
-        if (typeof window === 'undefined') return 0;
-        return Number(localStorage.getItem('rpn_seen_order_count') ?? 0);
+    // Orders already seen in the bell panel, per day (a plain count kept hiding new orders the next day).
+    const [seenOrders, setSeenOrders] = useState<{ date: string; ids: number[] }>(() => {
+        const none = { date: '', ids: [] };
+        if (typeof window === 'undefined') return none;
+        try {
+            const saved = JSON.parse(localStorage.getItem('rpn_seen_orders') ?? 'null');
+            return typeof saved?.date === 'string' && Array.isArray(saved.ids) ? saved : none;
+        } catch {
+            return none;
+        }
     });
     const [showNotifPanel, setShowNotifPanel] = useState(false);
 
     const today = getTodayStr();
     const paidOrders = orders.filter(o => o.status === 'PAID' && o.pickup_date === today);
-    const unreadCount = Math.max(0, paidOrders.length - seenOrderCount);
+    const unreadCount = paidOrders.filter(o => seenOrders.date !== today || !seenOrders.ids.includes(o.id)).length;
 
     const toggleBell = () => {
         const next = !showNotifPanel;
         setShowNotifPanel(next);
         if (next) {
             // mark as read
-            const n = paidOrders.length;
-            setSeenOrderCount(n);
-            localStorage.setItem('rpn_seen_order_count', String(n));
+            const seen = { date: today, ids: paidOrders.map(o => o.id) };
+            setSeenOrders(seen);
+            localStorage.setItem('rpn_seen_orders', JSON.stringify(seen));
         }
     };
 
     const handleStatusChange = async (orderId: number, newStatus: string) => {
+        const current = orders.find(o => o.id === orderId);
+        if (newStatus === 'CANCELLED' && !window.confirm(`Batalkan order #${orderId}${current ? ` (${current.customer_name})` : ''}?\n\nKuota dan stoknya dikembalikan, dan kurir yang sudah dipesan ikut dibatalkan.`)) return;
+        if (newStatus === 'PAID' && current?.payment_method === 'DOKU' && !current.doku_paid_at
+            && !window.confirm(`Order #${orderId} dibayar lewat DOKU: status PAID terisi otomatis setelah callback DOKU masuk, dan sekarang belum ada.\n\nTetap tandai PAID manual? Pastikan pembayarannya sudah terlihat di DOKU Back Office.`)) return;
         setUpdatingStatusId(orderId);
         try {
             const json = await fetchJson(`${API_URL}/api/order/${orderId}/status`, {
@@ -509,21 +521,37 @@ export default function OrdersPage() {
         }
     };
 
-    const resetForm = () => setForm({
-        customer_name: '',
-        customer_phone: '',
-        pickup_date: '',
-        pickup_time: ':',
-        note: '',
-        payment_method: '',
-        store_id: storeFilter ?? stores[0]?.id ?? null,
-        pesanan: [emptyItem()],
-    });
+    // One Idempotency-Key per new order in the form; a fresh form gets a fresh key.
+    const orderKey = useRef<string | null>(null);
+
+    const resetForm = () => {
+        orderKey.current = null;
+        setForm({
+            customer_name: '',
+            customer_phone: '',
+            pickup_date: '',
+            pickup_time: ':',
+            note: '',
+            payment_method: '',
+            store_id: storeFilter ?? stores[0]?.id ?? null,
+            pesanan: [emptyItem()],
+        });
+    };
+
+    /** Reloads the list after a save. The order is saved by then, so a failure here is not a failed save. */
+    const refreshOrders = async () => {
+        try {
+            const json = await fetchJson(ordersUrl());
+            if (json.status === 'ok') setOrders(json.data);
+        } catch (err) {
+            console.error('Order tersimpan, tapi daftar belum bisa dimuat ulang (dicoba lagi otomatis):', err);
+        }
+    };
 
     const submitOrder = async () => {
         if (!form.store_id) { alert('Store wajib dipilih'); return; }
         if (!form.customer_name.trim()) { alert('Nama Pelanggan wajib diisi'); return; }
-        if (!form.customer_phone.trim()) { alert('Nomor WhatsApp wajib diisi'); return; }
+        if (!editingOrder && !form.customer_phone.trim()) { alert('Nomor WhatsApp wajib diisi'); return; }
         if (!form.pickup_date) { alert('Tanggal Pengambilan wajib diisi'); return; }
         if (form.pesanan.some(p => !p.name.trim())) { alert('Nama pesanan tidak boleh kosong'); return; }
         setSubmitting(true);
@@ -535,7 +563,6 @@ export default function OrdersPage() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         customer_name: form.customer_name.trim(),
-                        customer_phone: form.customer_phone.trim(),
                         pickup_date: form.pickup_date,
                         pickup_time: completePickupTime(form.pickup_time),
                         note: form.note.trim() || null,
@@ -546,20 +573,19 @@ export default function OrdersPage() {
                     }),
                 });
                 if (json.status === 'ok') {
-                    // Refresh orders
-                    const json2 = await fetchJson(ordersUrl());
-                    if (json2.status === 'ok') setOrders(json2.data);
                     setShowSheet(false);
                     setEditingOrder(null);
                     resetForm();
+                    await refreshOrders();
                 } else {
                     alert(json.message || 'Gagal update order');
                 }
             } else {
                 // CREATE mode
+                orderKey.current ??= newOrderKey();
                 const json = await fetchJson(`${API_URL}/api/order`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': orderKey.current },
                     body: JSON.stringify({
                         customer_name: form.customer_name.trim(),
                         customer_phone: form.customer_phone.trim(),
@@ -577,17 +603,21 @@ export default function OrdersPage() {
                     if (json.data.payment_url) {
                         alert(`Link pembayaran DOKU (juga dikirim ke WhatsApp customer):\n${json.data.payment_url}`);
                     }
-                    // Refresh orders
-                    const json2 = await fetchJson(ordersUrl());
-                    if (json2.status === 'ok') setOrders(json2.data);
                     setShowSheet(false);
                     resetForm();
+                    await refreshOrders();
                 } else {
                     alert(json.message || 'Gagal submit order');
                 }
             }
         } catch (err) {
             console.error(err);
+            if (err instanceof ApiError && err.code === 'ORDER_KEY_REUSED') {
+                // An earlier try did go through (its answer got lost) and the form was changed since.
+                void refreshOrders();
+                if (window.confirm(`${err.message}\n\nOK: Simpan berikutnya membuat order BARU dengan isi form ini.\nBatal: cek dulu order yang sudah tersimpan.`)) orderKey.current = null;
+                return;
+            }
             // fetchJson throws with the backend's message (validation, quota full, …) — show it.
             alert(err instanceof Error ? err.message : (editingOrder ? 'Gagal update order' : 'Gagal submit order'));
         } finally {
@@ -1213,11 +1243,13 @@ export default function OrdersPage() {
                                     <label className="text-[10px] font-black uppercase text-primary/60 tracking-wider">Nomor WhatsApp *</label>
                                     <input
                                         type="tel"
-                                        className="w-full h-11 px-4 rounded-xl border-2 border-primary/10 bg-primary/5 text-primary text-sm font-medium focus:outline-none focus:border-primary/30"
+                                        className="w-full h-11 px-4 rounded-xl border-2 border-primary/10 bg-primary/5 text-primary text-sm font-medium focus:outline-none focus:border-primary/30 disabled:opacity-60"
                                         placeholder="0812xxxx"
+                                        disabled={!!editingOrder}
                                         value={form.customer_phone}
                                         onChange={e => setForm(f => ({ ...f, customer_phone: e.target.value.replace(/[^0-9]/g, '') }))}
                                     />
+                                    {editingOrder && <p className="text-[11px] text-primary/50">Nomor tidak bisa diubah setelah order dibuat.</p>}
                                 </div>
 
                                 {/* Pickup Date & Time */}

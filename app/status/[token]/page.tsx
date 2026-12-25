@@ -33,6 +33,8 @@ interface PublicOrder {
     total_amount: number;
     delivery_fee: number | null;
     payment_url: string | null;
+    /** From doku-sync: DOKU has the payment, its callback (which makes the order PAID) is still on the way. */
+    payment_processing?: boolean;
     items: OrderItem[];
 }
 
@@ -80,8 +82,8 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
             if (!isPublicToken(token)) { setNotFound(true); setLoading(false); return; }
             try {
                 let res = await fetchJson(`${API_URL}/api/order/public/${token}`);
-                // Back from the DOKU checkout page: check the payment with DOKU in case its
-                // notification hasn't been processed yet.
+                // Back from the DOKU checkout page: the order turns PAID with DOKU's callback, which can
+                // take a moment. Ask whether the payment is already in, so nobody is told to pay again.
                 if (res.data?.payment_method === 'DOKU' && res.data?.status === 'UNPAID') {
                     const synced = await fetchJson(`${API_URL}/api/order/public/${token}/doku-sync`, { method: 'POST' }).catch(() => null);
                     if (synced?.status === 'ok') res = synced;
@@ -100,6 +102,20 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
         })();
         return () => { cancelled = true; };
     }, [token]);
+
+    // Payment is being verified: wait for the callback, up to 10 minutes.
+    const processing = order?.status === 'UNPAID' && !!order.payment_processing;
+    useEffect(() => {
+        if (!processing) return;
+        let tries = 0;
+        const timer = setInterval(async () => {
+            if (++tries >= 120) clearInterval(timer);
+            const res = await fetchJson(`${API_URL}/api/order/public/${token}/doku-sync`, { method: 'POST' }).catch(() => null);
+            // A failed check says nothing about the payment: keep showing "being verified".
+            if (res?.status === 'ok' && (res.data.status !== 'UNPAID' || res.data.payment_processing)) setOrder(res.data);
+        }, 5000);
+        return () => clearInterval(timer);
+    }, [processing, token]);
 
     const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -120,7 +136,7 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
                 body: JSON.stringify({ transfer_img_url: uploadJson.imageUrl }),
             })).json();
             if (updateJson.status === 'ok') setUploaded(true);
-            else setErrorMsg('Gagal menyimpan bukti pembayaran ke pesanan.');
+            else setErrorMsg(updateJson.message || 'Gagal menyimpan bukti pembayaran ke pesanan.');
         } catch {
             setErrorMsg('Terjadi kesalahan jaringan.');
         } finally {
@@ -208,7 +224,14 @@ export default function OrderStatusPage({ params }: { params: Promise<{ token: s
                             </div>
                         )}
 
-                        {unpaid && order.payment_method === 'DOKU' && (order.payment_url ? (
+                        {processing && (
+                            <div className="flex items-start gap-3 bg-green-50 text-green-800 rounded-2xl p-3">
+                                <LuClock className="mt-0.5 shrink-0" />
+                                <p className="text-sm font-semibold">Pembayaran Anda sedang diverifikasi. Halaman ini diperbarui otomatis, tidak perlu membayar lagi.</p>
+                            </div>
+                        )}
+
+                        {unpaid && !processing && order.payment_method === 'DOKU' && (order.payment_url ? (
                             <>
                                 <p className="text-sm text-primary/70">Selesaikan pembayaran QRIS. Status diperbarui otomatis setelah berhasil.</p>
                                 <a href={order.payment_url} className="flex items-center justify-center gap-2 h-12 bg-primary text-brand-yellow font-extrabold text-sm rounded-2xl">

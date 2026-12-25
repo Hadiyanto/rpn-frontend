@@ -23,7 +23,8 @@ import {
 import { MdClose } from 'react-icons/md';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
-import { fetchJson } from '@/utils/fetchJson';
+import { ApiError, fetchJson } from '@/utils/fetchJson';
+import { newOrderKey } from '@/utils/orderKey';
 import { API_URL } from '@/utils/config';
 import type { BoxType, Menu, Variant } from '@/types/menu';
 import { BOX_TYPES, boxLabel, boxLabelID } from '@/utils/box';
@@ -280,16 +281,6 @@ export default function OrderPage() {
             const pc = found?.postalCode ?? null;
             setPostalCode(pc);
 
-            // Persist to localStorage
-            try {
-                localStorage.setItem('rpn_delivery_pin', JSON.stringify({
-                    lat, lng,
-                    postal_code: pc,
-                    address: addr,
-                    saved_at: new Date().toISOString(),
-                }));
-            } catch { /* localStorage not available */ }
-
             // Auto-search Biteship areas using postal code
             if (pc) {
                 setAreaLoading(true);
@@ -493,9 +484,6 @@ export default function OrderPage() {
     // One Idempotency-Key per order being placed: a resend after a dropped connection gets the order that
     // was already created instead of a second one. A new key once an order went through.
     const orderKey = useRef<string | null>(null);
-    const newOrderKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
     const submitOrder = async () => {
         setErrorMessage('');
@@ -547,6 +535,15 @@ export default function OrderPage() {
                 fail(json.message || 'Gagal menyimpan pesanan');
             }
         } catch (err) {
+            if (err instanceof ApiError && err.code === 'ORDER_KEY_REUSED') {
+                // An earlier try did go through (its answer got lost) and the form was changed since.
+                const existing = err.body?.public_token;
+                if (typeof existing === 'string' && window.confirm(`Pesanan Anda sebelumnya sudah tersimpan (Order #${err.body?.order_id}).\n\nOK: lihat pesanan itu.\nBatal: tetap di sini, lalu tekan Pesan lagi untuk membuat pesanan BARU.`)) {
+                    window.location.href = `/status/${existing}`;
+                    return;
+                }
+                orderKey.current = null;
+            }
             fail(err instanceof Error ? err.message : 'Gagal menghubungi server');
         } finally {
             setSubmitting(false);
