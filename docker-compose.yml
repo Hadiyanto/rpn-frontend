@@ -13,8 +13,6 @@ services:
     build:
       context: .
       args:
-        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?add NEXT_PUBLIC_SUPABASE_URL to rpn-frontend/.env}
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:?add NEXT_PUBLIC_SUPABASE_ANON_KEY to rpn-frontend/.env}
         # Must be reachable from the customer's browser: the public backend URL, not a Docker hostname.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?add NEXT_PUBLIC_API_URL to rpn-frontend/.env}
         NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:-}
@@ -24,3 +22,8 @@ services:
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

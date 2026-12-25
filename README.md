@@ -51,8 +51,7 @@ Moving the domain also needs, outside this repo:
 
 - **Backend** (`rpn-backend/.env`): `DOCKER_FRONTEND_URL=https://rajapisangnugget.com` (DOKU return
   page, WhatsApp links) and add it to `DOCKER_CORS_ORIGINS`; then `docker compose up -d`.
-- **Supabase** → Authentication → URL Configuration: Site URL + redirect URL
-  `https://rajapisangnugget.com/auth/callback` (admin login).
 - **Google Cloud** → API key → Website restrictions: `https://rajapisangnugget.com/*`.
-- **DOKU** notification URL: `https://api.rajapisangnugget.com/api/payments/doku/notification`.
+- **DOKU** notification URL: `https://api.rajapisangnugget.com/api/payments/doku/notification`. This callback is
+  the only thing that marks a DOKU order PAID, so test it after every domain change.
 - **DNS**: `rajapisangnugget.com`, `www` and `api` → the VPS IP.
