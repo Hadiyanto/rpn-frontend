@@ -100,10 +100,7 @@ export default function WhatsAppManager() {
 
     const checkStatus = async () => {
         try {
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-            const response = await apiFetch(`${API_URL}/api/whatsapp/status`, {
-                headers: { 'Authorization': `Bearer ${token}` },
-            });
+            const response = await apiFetch(`${API_URL}/api/whatsapp/status`);
 
             if (response.ok) {
                 const data = await response.json();
@@ -129,10 +126,7 @@ export default function WhatsAppManager() {
     const fetchQR = async () => {
         try {
             setIsLoading(true);
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-            const response = await apiFetch(`${API_URL}/api/whatsapp/qr`, {
-                headers: { 'Authorization': `Bearer ${token}` },
-            });
+            const response = await apiFetch(`${API_URL}/api/whatsapp/qr`);
 
             if (response.ok) {
                 const data = await response.json();
@@ -153,10 +147,8 @@ export default function WhatsAppManager() {
     const handleRegenerateQR = async () => {
         try {
             setIsLoading(true);
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token');
             const response = await apiFetch(`${API_URL}/api/whatsapp/regenerate`, {
                 method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
             });
 
             if (response.ok) {
@@ -185,10 +177,7 @@ export default function WhatsAppManager() {
 
     const fetchContacts = async () => {
         try {
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-            const response = await apiFetch(`${API_URL}/api/whatsapp/contacts`, {
-                headers: { 'Authorization': `Bearer ${token}` },
-            });
+            const response = await apiFetch(`${API_URL}/api/whatsapp/contacts`);
 
             if (response.ok) {
                 const data = await response.json();
@@ -211,7 +200,6 @@ export default function WhatsAppManager() {
 
         try {
             setIsSending(true);
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token');
 
             let body: any = {
                 recipient,
@@ -252,7 +240,6 @@ export default function WhatsAppManager() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`,
                 },
                 body: JSON.stringify(body),
             });
